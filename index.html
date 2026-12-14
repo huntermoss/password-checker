@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Password Strength Checker</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #0b1220;
+    color: #e2e8f0;
+    display: flex;
+    justify-content: center;
+    padding: 48px 16px;
+  }
+  .card {
+    width: 100%;
+    max-width: 560px;
+    background: #111a2e;
+    border: 1px solid #1f2a44;
+    border-radius: 16px;
+    padding: 28px;
+  }
+  h1 { margin: 0 0 4px; font-size: 1.6rem; }
+  .sub { margin: 0 0 24px; color: #94a3b8; font-size: 0.95rem; }
+  .input-row { display: flex; gap: 8px; }
+  input {
+    flex: 1;
+    padding: 14px;
+    font-size: 1.05rem;
+    border-radius: 10px;
+    border: 1px solid #334155;
+    background: #0b1220;
+    color: #e2e8f0;
+    outline: none;
+  }
+  input:focus { border-color: #22d3ee; }
+  button {
+    padding: 0 16px;
+    border-radius: 10px;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #e2e8f0;
+    cursor: pointer;
+    font-size: 0.9rem;
+  }
+  button:hover { background: #273449; }
+  .meter {
+    height: 10px;
+    background: #1e293b;
+    border-radius: 999px;
+    margin: 18px 0 8px;
+    overflow: hidden;
+  }
+  .meter-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    transition: width 0.25s, background 0.25s;
+  }
+  .rating { display: flex; justify-content: space-between; font-size: 0.95rem; }
+  .rating strong { font-size: 1.05rem; }
+  .crack { color: #94a3b8; }
+  h2 { font-size: 1rem; margin: 24px 0 10px; color: #cbd5e1; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { padding: 6px 0; font-size: 0.95rem; display: flex; gap: 10px; }
+  .ok { color: #4ade80; }
+  .bad { color: #f87171; }
+  .warn { color: #facc15; }
+  .note {
+    margin-top: 24px;
+    font-size: 0.85rem;
+    color: #64748b;
+    border-top: 1px solid #1f2a44;
+    padding-top: 16px;
+  }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1>🔒 Password Strength Checker</h1>
+  <p class="sub">Type a password to see how strong it is and how to make it better.</p>
+
+  <div class="input-row">
+    <input id="pw" type="password" placeholder="Enter a password" autocomplete="off" spellcheck="false">
+    <button id="toggle" type="button">Show</button>
+  </div>
+
+  <div class="meter"><div class="meter-fill" id="fill"></div></div>
+  <div class="rating">
+    <strong id="label">-</strong>
+    <span class="crack" id="crack"></span>
+  </div>
+
+  <h2>Checklist</h2>
+  <ul id="checks"></ul>
+
+  <h2>Warnings</h2>
+  <ul id="warnings"><li class="crack">None yet</li></ul>
+
+  <p class="note">
+    Everything runs in your browser. Your password is never sent or saved anywhere.
+    Crack times assume an offline attack at 10 billion guesses per second, which is
+    realistic for a GPU rig against a weakly hashed password.
+  </p>
+</main>
+
+<script>
+// A short list of very common passwords. Real tools check against millions
+// (like the "rockyou" breach list), but this shows the idea.
+const COMMON = [
+  "password", "123456", "12345678", "123456789", "qwerty", "abc123",
+  "111111", "letmein", "iloveyou", "admin", "welcome", "monkey",
+  "dragon", "football", "baseball", "sunshine", "princess", "master",
+  "login", "passw0rd", "starwars", "whatever", "trustno1", "shadow",
+  "superman", "hello", "freedom", "qwerty123", "1q2w3e4r", "golf"
+];
+
+// Keyboard rows, used to catch patterns like "asdf" or "qwer"
+const KEYBOARD_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm", "1234567890"];
+
+// Size of the character pool the password draws from.
+// Bigger pool + longer password = more possible combinations.
+function poolSize(pw) {
+  let pool = 0;
+  if (/[a-z]/.test(pw)) pool += 26;
+  if (/[A-Z]/.test(pw)) pool += 26;
+  if (/[0-9]/.test(pw)) pool += 10;
+  if (/[^a-zA-Z0-9]/.test(pw)) pool += 33;
+  return pool;
+}
+
+// Looks for runs like "abcd", "4321", or "asdf"
+function hasSequence(pw) {
+  const s = pw.toLowerCase();
+  const sources = ["abcdefghijklmnopqrstuvwxyz", ...KEYBOARD_ROWS];
+  for (let i = 0; i <= s.length - 4; i++) {
+    const chunk = s.slice(i, i + 4);
+    const reversed = chunk.split("").reverse().join("");
+    if (sources.some(src => src.includes(chunk) || src.includes(reversed))) return true;
+  }
+  return false;
+}
+
+// Looks for the same character 3+ times in a row, like "aaa" or "111"
+function hasRepeats(pw) {
+  return /(.)\1\1/.test(pw);
+}
+
+// Undo common "leetspeak" swaps so "P@ssw0rd" is caught as "password"
+function unleet(pw) {
+  return pw.toLowerCase()
+    .replace(/@/g, "a").replace(/4/g, "a")
+    .replace(/3/g, "e").replace(/[1!]/g, "i")
+    .replace(/0/g, "o").replace(/\$/g, "s")
+    .replace(/5/g, "s").replace(/7/g, "t");
+}
+
+// Checks if a common password is the base of this one, like "Password1!"
+function containsCommon(pw) {
+  const plain = pw.toLowerCase();
+  const leet = unleet(pw);
+  return COMMON.some(word => word.length >= 4 && (plain.includes(word) || leet.includes(word)));
+}
+
+// Main scoring function. Returns entropy bits, a 0-4 score, and feedback.
+function analyze(pw) {
+  const warnings = [];
+
+  // Start with the theoretical entropy: length * log2(pool size)
+  let bits = pw.length ? pw.length * Math.log2(poolSize(pw)) : 0;
+
+  // Then knock it down for patterns attackers try first
+  if (COMMON.includes(pw.toLowerCase()) || COMMON.includes(unleet(pw))) {
+    bits = Math.min(bits, 10);
+    warnings.push("This is one of the most common passwords. It would be guessed almost instantly.");
+  } else if (containsCommon(pw)) {
+    bits *= 0.5;
+    warnings.push("Contains a common password or word. Attackers try these first, even with symbol swaps like @ for a.");
+  }
+  if (hasSequence(pw)) {
+    bits *= 0.75;
+    warnings.push("Contains a sequence like \"abcd\", \"1234\", or \"asdf\".");
+  }
+  if (hasRepeats(pw)) {
+    bits *= 0.8;
+    warnings.push("Repeats the same character 3+ times in a row.");
+  }
+
+  let score;
+  if (bits < 28) score = 0;
+  else if (bits < 36) score = 1;
+  else if (bits < 60) score = 2;
+  else if (bits < 80) score = 3;
+  else score = 4;
+
+  const checks = [
+    { ok: pw.length >= 12, text: "At least 12 characters" },
+    { ok: /[a-z]/.test(pw), text: "Lowercase letter" },
+    { ok: /[A-Z]/.test(pw), text: "Uppercase letter" },
+    { ok: /[0-9]/.test(pw), text: "Number" },
+    { ok: /[^a-zA-Z0-9]/.test(pw), text: "Symbol (like ! # $ %)" },
+  ];
+
+  return { bits, score, checks, warnings };
+}
+
+// Turns entropy bits into a human-readable crack time
+function crackTime(bits) {
+  const guessesPerSecond = 1e10;
+  // On average an attacker finds it after trying half the possibilities
+  const seconds = Math.pow(2, bits) / 2 / guessesPerSecond;
+  const units = [
+    ["years", 31536000], ["days", 86400], ["hours", 3600], ["minutes", 60], ["seconds", 1]
+  ];
+  if (seconds < 1) return "instantly";
+  if (seconds > 31536000 * 1e6) return "millions of years+";
+  for (const [name, size] of units) {
+    if (seconds >= size) return `about ${Math.round(seconds / size).toLocaleString()} ${name}`;
+  }
+}
+
+// ---- Page wiring ----
+const LABELS = ["Very weak", "Weak", "Fair", "Strong", "Very strong"];
+const COLORS = ["#ef4444", "#f97316", "#facc15", "#4ade80", "#22c55e"];
+
+const input = document.getElementById("pw");
+const fill = document.getElementById("fill");
+const label = document.getElementById("label");
+const crack = document.getElementById("crack");
+const checksEl = document.getElementById("checks");
+const warningsEl = document.getElementById("warnings");
+
+function render() {
+  const pw = input.value;
+  const result = analyze(pw);
+
+  checksEl.innerHTML = result.checks
+    .map(c => `<li><span class="${c.ok ? "ok" : "bad"}">${c.ok ? "✔" : "✖"}</span>${c.text}</li>`)
+    .join("");
+
+  if (!pw) {
+    fill.style.width = "0";
+    label.textContent = "-";
+    crack.textContent = "";
+    warningsEl.innerHTML = `<li class="crack">None yet</li>`;
+    return;
+  }
+
+  fill.style.width = `${(result.score + 1) * 20}%`;
+  fill.style.background = COLORS[result.score];
+  label.textContent = LABELS[result.score];
+  label.style.color = COLORS[result.score];
+  crack.textContent = `Time to crack: ${crackTime(result.bits)}`;
+
+  warningsEl.innerHTML = result.warnings.length
+    ? result.warnings.map(w => `<li><span class="warn">⚠</span>${w}</li>`).join("")
+    : `<li><span class="ok">✔</span>No common patterns found</li>`;
+}
+
+input.addEventListener("input", render);
+
+document.getElementById("toggle").addEventListener("click", e => {
+  const hidden = input.type === "password";
+  input.type = hidden ? "text" : "password";
+  e.target.textContent = hidden ? "Hide" : "Show";
+});
+
+render();
+</script>
+</body>
+</html>
